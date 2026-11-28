@@ -121,7 +121,7 @@ func (a *App) admin(next http.HandlerFunc) http.HandlerFunc {
 			}
 		}
 		a.failures.success(source)
-		if r.Method == http.MethodGet {
+		if r.Method == http.MethodGet || r.Method == http.MethodHead {
 			next(w, r)
 			return
 		}

@@ -54,7 +54,7 @@ ask_password(){
  if [[ "${VACUUMHUB_NONINTERACTIVE:-0}" == 1 ]]; then
   text="${VACUUMHUB_ADMIN_PASSWORD:-}"
  else
-  read -r -s -p 'Пароль администратора (Enter = создать случайный): ' text </dev/tty || die 'Ввод прерван.'
+  IFS= read -r -s -p 'Пароль администратора (Enter = создать случайный): ' text </dev/tty || die 'Ввод прерван.'
   echo
  fi
  GENERATED_PASSWORD=''
@@ -319,6 +319,31 @@ cleanup_install(){
  [[ -z "${TMP:-}" ]] || rm -rf "$TMP"
  exit "$rc"
 }
+restart_and_verify(){
+ local loopback=127.0.0.1 i
+ [[ "$PUBLIC_HOST" != *:* ]] || loopback='[::1]'
+ # Pin the installed public key for this local diagnostic only. No credentials
+ # are transmitted. This also works with a deliberately self-signed certificate.
+ openssl x509 -in "$CERT_DIR/cert.pem" -pubkey -noout > "$TMP/probe.pub"
+ systemctl reset-failed vacuumhub.service >/dev/null 2>&1 || true
+ if systemctl restart vacuumhub.service;then
+  for ((i=0;i<20;i++));do
+   if systemctl is-active --quiet vacuumhub.service &&
+    curl --noproxy '*' --insecure --pinnedpubkey "$TMP/probe.pub" \
+      --fail --silent --connect-timeout 1 --max-time 2 \
+      "https://$loopback:$LISTEN_PORT/api/v1/ready" >/dev/null;then
+    echo 'HTTPS и SQLite: проверка готовности пройдена.'
+    return 0
+   fi
+   sleep 1
+  done
+ fi
+ echo 'VacuumHub не прошёл проверку готовности. Диагностика:' >&2
+ systemctl --no-pager --full status vacuumhub.service >&2 || true
+ journalctl -u vacuumhub.service -n 40 --no-pager >&2 || true
+ die 'Не удалось запустить HTTPS и SQLite. Проверьте журнал выше.'
+}
+
 install_native(){
  local action="$1"
  check_system
@@ -373,25 +398,14 @@ install_native(){
  fi
  install -m 0600 "$TMP/environment" "$ENV_FILE"
  systemctl daemon-reload
+ restart_and_verify
+ # Do not enable autostart or certificate renewal before the app is ready.
  systemctl enable vacuumhub.service >/dev/null
  if [[ "$TLS_MODE" == letsencrypt ]];then
   systemctl enable --now vacuumhub-cert-renew.timer >/dev/null
  else
   systemctl disable --now vacuumhub-cert-renew.timer >/dev/null 2>&1 || true
  fi
- if ! systemctl restart vacuumhub.service;then
-  echo 'Не удалось запустить VacuumHub. Подробности из systemd:' >&2
-  systemctl --no-pager --full status vacuumhub.service >&2 || true
-  journalctl -u vacuumhub.service -n 40 --no-pager >&2 || true
-  die 'Проверьте доступ к TLS-ключу и конфликт TCP-порта. Подробности выше.'
- fi
- local i=0
- until systemctl is-active --quiet vacuumhub.service;do
-  i=$((i+1));((i<12)) || die 'Не удалось запустить службу. Проверьте journalctl -u vacuumhub.'
-  sleep 1
- done
- sleep 1
- systemctl is-active --quiet vacuumhub.service || die 'Служба завершилась сразу после запуска.'
  SUCCESS=1
  CHANGED=0
  echo
@@ -419,8 +433,7 @@ change_credentials(){
  write_environment "$TMP/environment"
  CHANGED=1
  install -m 0600 "$TMP/environment" "$ENV_FILE"
- systemctl restart vacuumhub.service
- systemctl is-active --quiet vacuumhub.service || die 'После смены пароля служба не запущена.'
+ restart_and_verify
  CHANGED=0;SUCCESS=1
  echo 'Логин и пароль обновлены.'
  [[ -z "${GENERATED_PASSWORD:-}" ]] || echo "Новый пароль: $GENERATED_PASSWORD"

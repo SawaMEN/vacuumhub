@@ -24,6 +24,8 @@ jobs:
         run: CGO_ENABLED=1 go vet ./...
       - name: Build native server
         run: CGO_ENABLED=1 go build -o /tmp/vacuumhub-test ./cmd/vacuumhub
+      - name: Install and exercise actual native systemd service
+        run: sudo bash tests/native-systemd.sh /tmp/vacuumhub-test
 
   installer-tests:
     runs-on: ubuntu-24.04
