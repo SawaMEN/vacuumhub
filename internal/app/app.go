@@ -93,8 +93,8 @@ func (a *App) headers(next http.Handler) http.Handler {
 			w.Header().Set("Cache-Control", "no-store")
 		}
 		w.Header().Set("Content-Security-Policy", "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'")
-		if r.URL.Path == "/admin.html" && a.AdminUsername != "" && !a.basicAuthenticated(r) {
-			a.basicChallenge(w)
+		if r.URL.Path == "/admin.html" && a.AdminUsername != "" {
+			a.admin(next.ServeHTTP)(w, r)
 			return
 		}
 		next.ServeHTTP(w, r)

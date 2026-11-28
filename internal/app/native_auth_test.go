@@ -3,6 +3,7 @@ package app
 import (
  "bytes"
  "encoding/base64"
+ "net/http"
  "net/http/httptest"
  "path/filepath"
  "strings"
@@ -99,4 +100,19 @@ func TestNativeFileServerDoesNotNeedExternalAssets(t *testing.T){
  r:=httptest.NewRecorder()
  a.Handler().ServeHTTP(r,httptest.NewRequest("GET","https://example.org/style.css",nil))
  if r.Code!=200||!strings.Contains(r.Body.String(),"container"){t.Fatalf("asset not embedded: %d",r.Code)}
+}
+
+func TestNativeAdminPageSharesRateLimitWithAPI(t *testing.T) {
+ a:=&App{AdminUsername:"admin",AdminPassword:"x"}
+ h:=a.headers(http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){w.WriteHeader(200)}))
+ for i:=0;i<maxAuthFailures;i++ {
+  req:=httptest.NewRequest("GET","https://example.com/admin.html",nil)
+  req.SetBasicAuth("admin","wrong")
+  rec:=httptest.NewRecorder();h.ServeHTTP(rec,req)
+  if rec.Code!=401{t.Fatalf("attempt %d: %d",i,rec.Code)}
+ }
+ req:=httptest.NewRequest("GET","https://example.com/admin.html",nil)
+ req.SetBasicAuth("admin","x")
+ rec:=httptest.NewRecorder();h.ServeHTTP(rec,req)
+ if rec.Code!=429||rec.Header().Get("Retry-After")==""{t.Fatalf("page lockout missing: %d",rec.Code)}
 }
