@@ -83,6 +83,7 @@ jobs:
           name: vacuumhub-linux-${{ matrix.arch }}
           path: dist/vacuumhub-linux-${{ matrix.arch }}.tar.gz
           if-no-files-found: error
+          retention-days: 1
 
   publish:
     needs: static-linux
